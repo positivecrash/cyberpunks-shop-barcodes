@@ -5,6 +5,8 @@ const ICONS_DIR = "../import/icons/";
 /** CSV "Enjoy" → icon file "Cute" */
 const FACE_ICON_ALIAS = { Enjoy: "Cute" };
 const PREVIEW_SCALE = 1.5;
+/** Print raster: ~10 px/pt ≈ 720 dpi (sharp enough for stickers, not a layout hack) */
+const LABEL_PRINT_SCALE = 10;
 const EXPORT_DB = "barcode-labels";
 const EXPORT_STORE = "handles";
 const EXPORT_KEY = "exportDir";
@@ -311,18 +313,19 @@ async function loadIconForProduct(product) {
   }
 }
 
-function drawBarcode(gtin) {
+function drawBarcode(gtin, opts = {}) {
   if (!/^\d{13}$/.test(gtin)) {
     throw new Error(`GTIN must be 13 digits for EAN-13 (got "${gtin}")`);
   }
+  const scale = opts.scale || 1;
   JsBarcode(els.barcodeCanvas, gtin, {
     format: "EAN13",
     displayValue: true,
-    fontSize: 14,
-    textMargin: 2,
-    margin: 4,
-    width: 1.6,
-    height: 48,
+    fontSize: Math.round(16 * scale),
+    textMargin: Math.round(2 * scale),
+    margin: Math.round(2 * scale),
+    width: 2 * scale,
+    height: Math.round(64 * scale),
     background: "#ffffff",
     lineColor: "#000000",
   });
@@ -396,9 +399,13 @@ function wrapText(text, ctx, maxWidth, maxLines = Infinity) {
   return lines;
 }
 
-/** Rasterize one sticker at given scale (px per pt). */
+/**
+ * Rasterize one sticker using slots measured from template.pdf.
+ * Icon above text (content column), vertical barcode on the right —
+ * positions/sizes come from the PDF so editing the template updates output.
+ */
 function renderLabelBitmap(product, scale, icon) {
-  const { content } = layout;
+  const { content: c } = layout;
   const cell = layout.cells[0];
   const w = Math.ceil(cell.w * scale);
   const h = Math.ceil(cell.h * scale);
@@ -410,75 +417,78 @@ function renderLabelBitmap(product, scale, icon) {
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, w, h);
 
-  drawBarcode(product.gtin);
   const s = scale;
-  const c = content;
+  const iconBox = c.icon || { x: 42, y: 7, w: 16, h: 20 };
+  const bar = c.barcode || {
+    x: cell.w - (c.barcodeRight || 9) - (c.barcodeW || 20),
+    y: (cell.h - (c.barcodeH || 46)) / 2,
+    w: c.barcodeW || 20,
+    h: c.barcodeH || 46,
+  };
 
-  // Same column layout as Urban for every device:
-  // [pad][icon column][gap][text…][gap][barcode][pad]
-  const padL = c.iconX * s;
-  const textX = c.textX * s;
-  const iconColW = Math.max(8, textX - padL - 2 * s);
-  const bw = c.barcodeW * s;
-  const bh = c.barcodeH * s;
-  const bx = (cell.w - c.barcodeRight) * s - bw;
-  const gap = (c.textBarcodeGap || 0) * s;
-  const textMaxW = Math.max(8, bx - gap - textX);
+  const textX = (c.textX ?? 8) * s;
+  const textY = (c.textY ?? iconBox.y + iconBox.h + 2) * s;
+  const textMaxW = (c.textMaxW ?? Math.max(20, bar.x - (c.textX ?? 8) - 3)) * s;
+  let fontPx = (c.fontSize || 5.2) * s;
+  let lineH = (c.lineHeight || 6) * s;
+  const modelGap = (c.modelGap || 8) * s;
+  const textBottomLimit = bar.y * s + bar.h * s;
 
-  // Vertical padding like Urban (keep air even with long wraps)
-  const padY = Math.max(4 * s, h * 0.08);
-  const maxTextH = h - padY * 2;
-
-  let fontPx = c.fontSize * s;
-  let lineH = c.lineHeight * s;
+  drawBarcode(product.gtin, { scale: Math.max(2, scale / 2) });
 
   const layoutText = (sizePx, lh) => {
     ctx.font = `700 ${sizePx}px Helvetica, Arial, sans-serif`;
-    const desc = wrapText(product.description, ctx, textMaxW, 4);
+    const desc = wrapText(product.description, ctx, textMaxW, 3);
     const descWide = desc.some((line) => ctx.measureText(line).width > textMaxW + 0.5);
-    ctx.font = `400 ${sizePx}px Helvetica, Arial, sans-serif`;
-    // Dual SKUs are long — allow up to 3 model lines and break on / -
     const model = wrapText(`Model: ${product.sku}`, ctx, textMaxW, 3);
     const modelWide = model.some((line) => ctx.measureText(line).width > textMaxW + 0.5);
-    const blockH = desc.length * lh + c.modelGap * s * 0.5 + model.length * lh;
+    const blockH = desc.length * lh + modelGap + model.length * lh;
     return { desc, model, blockH, overflowW: descWide || modelWide };
   };
 
   let { desc, model, blockH, overflowW } = layoutText(fontPx, lineH);
-  const minFont = 2.6 * s;
-  while ((blockH > maxTextH || overflowW) && fontPx > minFont) {
-    fontPx *= 0.92;
-    lineH *= 0.92;
+  const minFont = Math.max(3.5 * s, (c.fontSize || 5.2) * s * 0.85);
+  while ((textY + blockH > textBottomLimit || overflowW) && fontPx > minFont) {
+    fontPx *= 0.94;
+    lineH *= 0.94;
     ({ desc, model, blockH, overflowW } = layoutText(fontPx, lineH));
   }
 
-  const textTop = Math.max(padY, (h - blockH) / 2);
-
+  // Icon in measured box (contain)
   if (icon) {
-    const iconH = Math.min(c.iconH * s, h - padY * 2, iconColW * 1.35);
-    const naturalW = (icon.width / icon.height) * iconH;
-    const iconW = Math.min(naturalW, iconColW);
-    const drawH = iconW === naturalW ? iconH : iconW * (icon.height / icon.width);
-    ctx.drawImage(icon, padL, (h - drawH) / 2, iconW, drawH);
+    const ix = iconBox.x * s;
+    const iy = iconBox.y * s;
+    const iw = iconBox.w * s;
+    const ih = iconBox.h * s;
+    const natW = icon.width;
+    const natH = icon.height;
+    const fit = Math.min(iw / natW, ih / natH);
+    const dw = natW * fit;
+    const dh = natH * fit;
+    ctx.drawImage(icon, ix + (iw - dw) / 2, iy + (ih - dh) / 2, dw, dh);
   }
 
   ctx.fillStyle = "#000";
   ctx.textBaseline = "top";
   ctx.font = `700 ${fontPx}px Helvetica, Arial, sans-serif`;
-  let ty = textTop;
+  let ty = textY;
   for (const line of desc) {
     ctx.fillText(line, textX, ty);
     ty += lineH;
   }
-  ctx.font = `400 ${fontPx}px Helvetica, Arial, sans-serif`;
-  ty += c.modelGap * s * 0.35;
+  ty = textY + desc.length * lineH + modelGap;
   for (const line of model) {
     ctx.fillText(line, textX, ty);
     ty += lineH;
   }
 
-  const by = (h - bh) / 2;
+  // Barcode exactly in measured slot
+  const bx = bar.x * s;
+  const by = bar.y * s;
+  const bw = bar.w * s;
+  const bh = bar.h * s;
   ctx.save();
+  ctx.imageSmoothingEnabled = false;
   ctx.translate(bx + bw / 2, by + bh / 2);
   ctx.rotate(Math.PI / 2);
   ctx.drawImage(els.barcodeCanvas, -bh / 2, -bw / 2, bh, bw);
@@ -695,9 +705,9 @@ async function buildPdfBytes(product) {
     });
   }
 
-  const labelScale = 4;
   const icon = await loadIconForProduct(product);
-  const labelBmp = renderLabelBitmap(product, labelScale, icon);
+  const labelBmp = renderLabelBitmap(product, LABEL_PRINT_SCALE, icon);
+  // PNG keeps sharp barcode edges for laser/inkjet print
   const dataUrl = labelBmp.toDataURL("image/png");
   const raw = atob(dataUrl.split(",")[1]);
   const bytes = new Uint8Array(raw.length);
@@ -837,6 +847,7 @@ async function init() {
     ]);
 
     layout = tpl;
+    window.__layout = tpl;
     products = parseCsv(csvText).map(normalizeProduct);
 
     if (!products.length) {
