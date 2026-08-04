@@ -1,0 +1,7 @@
+.DS_Store
+**/.DS_Store
+export/
+*.pdf.bak
+.idea/
+.vscode/
+node_modules/

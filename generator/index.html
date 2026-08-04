@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Barcode Labels</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+</head>
+<body>
+  <main class="app">
+    <header class="header">
+      <h1>Barcode Labels</h1>
+      <p class="sub">Layout from <code>import/template.pdf</code></p>
+    </header>
+
+    <section class="controls">
+      <label class="field">
+        <span>Device</span>
+        <select id="device"></select>
+      </label>
+
+      <label class="field">
+        <span>Color</span>
+        <select id="color"></select>
+      </label>
+
+      <label class="field" id="face-field" hidden>
+        <span>Face</span>
+        <select id="face"></select>
+      </label>
+
+      <label class="check-field">
+        <input type="checkbox" id="remove-frames" />
+        <span>Remove labels frame</span>
+      </label>
+
+      <button type="button" id="pick-export" class="btn btn-secondary">Export folder…</button>
+      <button type="button" id="generate" class="btn" disabled>Generate A4 PDF</button>
+    </section>
+
+    <p id="status" class="status" aria-live="polite">Loading…</p>
+
+    <section class="preview-wrap">
+      <h2>A4 Preview <span id="sheet-meta"></span></h2>
+      <div class="preview-scroll">
+        <div id="preview" class="preview empty">Select a product</div>
+      </div>
+    </section>
+  </main>
+
+  <canvas id="barcode-canvas" hidden></canvas>
+  <canvas id="sheet-canvas" hidden></canvas>
+  <canvas id="label-canvas" hidden></canvas>
+
+  <script src="template-layout.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
