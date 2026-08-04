@@ -328,17 +328,52 @@ function drawBarcode(gtin) {
   });
 }
 
-/** Word-wrap text to fit maxWidth. Breaks on spaces; no mid-word clip. */
+/**
+ * Wrap text to maxWidth.
+ * Breaks on spaces; long tokens (Dual SKUs) also break after / or -, else mid-token.
+ */
 function wrapText(text, ctx, maxWidth, maxLines = Infinity) {
-  const words = String(text || "").split(/\s+/).filter(Boolean);
-  if (!words.length) return [];
+  const raw = String(text || "").split(/\s+/).filter(Boolean);
+  if (!raw.length) return [];
 
+  /** Split one oversized token into pieces that each fit maxWidth. */
+  const splitToken = (token) => {
+    if (ctx.measureText(token).width <= maxWidth) return [token];
+    const out = [];
+    let i = 0;
+    while (i < token.length) {
+      let lo = 1;
+      let hi = token.length - i;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (ctx.measureText(token.slice(i, i + mid)).width <= maxWidth) lo = mid;
+        else hi = mid - 1;
+      }
+      // Prefer cutting just after / or - within the fitted span
+      let n = lo;
+      const span = token.slice(i, i + lo);
+      const sep = Math.max(span.lastIndexOf("/"), span.lastIndexOf("-"));
+      if (sep >= Math.floor(lo * 0.4)) n = sep + 1;
+      out.push(token.slice(i, i + n));
+      i += n;
+    }
+    return out;
+  };
+
+  const tokens = raw.flatMap(splitToken);
   const lines = [];
   let current = "";
 
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    const trial = current ? `${current} ${word}` : word;
+  const join = (a, b) => {
+    if (!a) return b;
+    // Keep SKU pieces glued (no space) when previous ended with separator
+    if (/[/-]$/.test(a) || /^[/-]/.test(b)) return a + b;
+    return `${a} ${b}`;
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const word = tokens[i];
+    const trial = join(current, word);
     if (!current || ctx.measureText(trial).width <= maxWidth) {
       current = trial;
       continue;
@@ -346,8 +381,7 @@ function wrapText(text, ctx, maxWidth, maxLines = Infinity) {
     lines.push(current);
     current = word;
     if (lines.length >= maxLines) {
-      // Pack remaining words onto the last line (prefer wrap over truncate)
-      current = [word, ...words.slice(i + 1)].join(" ");
+      current = tokens.slice(i).reduce((acc, t) => join(acc, t), "");
       break;
     }
   }
@@ -356,7 +390,7 @@ function wrapText(text, ctx, maxWidth, maxLines = Infinity) {
   if (lines.length > maxLines) {
     return [
       ...lines.slice(0, maxLines - 1),
-      lines.slice(maxLines - 1).join(" "),
+      lines.slice(maxLines - 1).reduce((acc, t) => join(acc, t), ""),
     ];
   }
   return lines;
@@ -401,18 +435,21 @@ function renderLabelBitmap(product, scale, icon) {
   const layoutText = (sizePx, lh) => {
     ctx.font = `700 ${sizePx}px Helvetica, Arial, sans-serif`;
     const desc = wrapText(product.description, ctx, textMaxW, 4);
+    const descWide = desc.some((line) => ctx.measureText(line).width > textMaxW + 0.5);
     ctx.font = `400 ${sizePx}px Helvetica, Arial, sans-serif`;
-    const model = wrapText(`Model: ${product.sku}`, ctx, textMaxW, 2);
+    // Dual SKUs are long — allow up to 3 model lines and break on / -
+    const model = wrapText(`Model: ${product.sku}`, ctx, textMaxW, 3);
+    const modelWide = model.some((line) => ctx.measureText(line).width > textMaxW + 0.5);
     const blockH = desc.length * lh + c.modelGap * s * 0.5 + model.length * lh;
-    return { desc, model, blockH };
+    return { desc, model, blockH, overflowW: descWide || modelWide };
   };
 
-  let { desc, model, blockH } = layoutText(fontPx, lineH);
-  const minFont = 3 * s;
-  while (blockH > maxTextH && fontPx > minFont) {
+  let { desc, model, blockH, overflowW } = layoutText(fontPx, lineH);
+  const minFont = 2.6 * s;
+  while ((blockH > maxTextH || overflowW) && fontPx > minFont) {
     fontPx *= 0.92;
     lineH *= 0.92;
-    ({ desc, model, blockH } = layoutText(fontPx, lineH));
+    ({ desc, model, blockH, overflowW } = layoutText(fontPx, lineH));
   }
 
   const textTop = Math.max(padY, (h - blockH) / 2);
