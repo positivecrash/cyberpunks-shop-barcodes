@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 120" fill="none">
+  <!-- IEC 60417-6414 WEEE crossed-out wheeled bin + underbar (EN 50419) -->
+  <g stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- lid -->
+    <path d="M28 28h44"/>
+    <path d="M40 28V20h20v8"/>
+    <!-- bin -->
+    <path d="M32 28l6 58h24l6-58"/>
+    <!-- wheels -->
+    <circle cx="42" cy="92" r="5" fill="#000" stroke="none"/>
+    <circle cx="58" cy="92" r="5" fill="#000" stroke="none"/>
+    <!-- cross -->
+    <path d="M18 18l64 84"/>
+    <path d="M82 18L18 102"/>
+  </g>
+  <!-- solid underbar -->
+  <rect x="26" y="108" width="48" height="6" fill="#000" rx="1"/>
+</svg>

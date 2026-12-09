@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Barcode Labels</title>
+  <title>Barcode Labels · Cyberpunks</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
@@ -13,11 +13,31 @@
 <body>
   <main class="app">
     <header class="header">
-      <h1>Barcode Labels</h1>
-      <p class="sub">Slots &amp; grid from <code>import/template.pdf</code> · auto on template change</p>
+      <div class="title-row">
+        <img
+          class="brand-logo"
+          src="assets/cyberpunks-logo.png"
+          width="56"
+          height="42"
+          alt="Cyberpunks"
+        />
+        <h1>Barcode Labels</h1>
+      </div>
+      <p class="sub">
+        Device &amp; box stickers for Altruist products.
+        Box layout slots from <code>import/template.pdf</code>.
+      </p>
     </header>
 
     <section class="controls">
+      <label class="field">
+        <span>Label type</span>
+        <select id="label-type">
+          <option value="device">Device · 3M 7818 · 45.8×21.2 mm</option>
+          <option value="box" selected>Box · 3M 7815 · 50×30 mm</option>
+        </select>
+      </label>
+
       <label class="field">
         <span>Device</span>
         <select id="device"></select>
@@ -35,7 +55,7 @@
 
       <label class="check-field">
         <input type="checkbox" id="remove-frames" />
-        <span>Remove labels frame</span>
+        <span>Remove cut guides</span>
       </label>
 
       <button type="button" id="pick-export" class="btn btn-secondary">Export folder…</button>
@@ -56,7 +76,7 @@
   <canvas id="sheet-canvas" hidden></canvas>
   <canvas id="label-canvas" hidden></canvas>
 
-  <script src="template-layout.js?v=10"></script>
-  <script src="app.js?v=10"></script>
+  <script src="template-layout.js?v=21"></script>
+  <script src="app.js?v=21"></script>
 </body>
 </html>

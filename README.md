@@ -1,8 +1,17 @@
 # Barcode Labels
 
-Generate A4 sticker sheets (EAN-13) for Altruist products from `import/product-list.csv`, using the layout in `import/template.pdf`.
+Generate A4 sticker sheets for Altruist products from `import/product-list.csv`.
 
 **Live:** [https://positivecrash.github.io/cyberpunks-shop-barcodes/generator/](https://positivecrash.github.io/cyberpunks-shop-barcodes/generator/)
+
+## Label types
+
+| Type | Stock | Size | Layout |
+|------|--------|------|--------|
+| **Device** | 3M 7818 Silver | 45.8×21.2 mm · R2 | Compliance (model, S/N, CE/FCC/RoHS/WEEE) |
+| **Box** | 3M 7815 White | 50×30 mm · R2 | Icon + description + vertical EAN-13 |
+
+Box content slots are measured from `import/template.pdf` and scaled into the 50×30 mm cell.
 
 ## Local
 
@@ -17,7 +26,5 @@ Open [http://127.0.0.1:8765/generator/](http://127.0.0.1:8765/generator/).
 | Path | Role |
 |------|------|
 | `import/product-list.csv` | Products, GTIN, SKU |
-| `import/template.pdf` | A4 grid + sample label slots |
+| `import/template.pdf` | Sample label slots for box layout |
 | `import/icons/` | Device icons |
-
-Replace `import/template.pdf` (exact name, no leading space) and reload — grid and icon/text/barcode slots are measured from the file.
