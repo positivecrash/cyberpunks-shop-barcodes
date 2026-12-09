@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Barcode Labels · Cyberpunks</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=40" />
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
@@ -24,7 +24,7 @@
         <h1>Barcode Labels</h1>
       </div>
       <p class="sub">
-        Device &amp; box stickers for Altruist products.
+        Single stickers for ribbon printers — Device &amp; Box sizes.
         Box layout slots from <code>import/template.pdf</code>.
       </p>
     </header>
@@ -53,19 +53,34 @@
         <select id="face"></select>
       </label>
 
-      <label class="check-field">
-        <input type="checkbox" id="remove-frames" />
-        <span>Remove cut guides</span>
-      </label>
-
       <button type="button" id="pick-export" class="btn btn-secondary">Export folder…</button>
-      <button type="button" id="generate" class="btn" disabled>Generate A4 PDF</button>
+      <button type="button" id="generate" class="btn" disabled>Generate label</button>
     </section>
+
+    <details class="csv-panel">
+      <summary>Product list</summary>
+      <div class="csv-panel-body">
+        <a href="#" id="download-csv" class="csv-download">Download current product list</a>
+        <button type="button" id="upload-csv" class="btn">Upload new product list</button>
+        <input type="file" id="csv-file" accept=".csv,text/csv" hidden />
+        <div class="csv-help-body">
+          <p>UTF-8 CSV with a header row. Required / used columns:</p>
+          <ul>
+            <li><code>Product Description</code> — <code>Device — Tagline — Color — Face</code> (Face only when present). Example: <code>Altruist Urban — Outdoor Air Quality and Noise Monitor — Green — Smile</code></li>
+            <li><code>Internal SKU</code> — printed as Model</li>
+            <li><code>GTIN</code> — 13-digit EAN for Box barcodes</li>
+            <li><code>Urban Color</code> / <code>Insight Color</code> / <code>WPH Color</code> — color filter (optional if Color is in Description)</li>
+            <li><code>Urban Emotion</code> — face for Urban / Dual (Smile, Deadly, Enjoy…)</li>
+          </ul>
+          <p>Optional: <code>Brand Name</code>, <code>Size</code>, <code>Weight</code>. Replaces the loaded catalog for this session.</p>
+        </div>
+      </div>
+    </details>
 
     <p id="status" class="status" aria-live="polite">Loading…</p>
 
     <section class="preview-wrap">
-      <h2>A4 Preview <span id="sheet-meta"></span></h2>
+      <h2>Label preview <span id="sheet-meta"></span></h2>
       <div class="preview-scroll">
         <div id="preview" class="preview empty">Select a product</div>
       </div>
@@ -76,7 +91,7 @@
   <canvas id="sheet-canvas" hidden></canvas>
   <canvas id="label-canvas" hidden></canvas>
 
-  <script src="template-layout.js?v=21"></script>
-  <script src="app.js?v=21"></script>
+  <script src="template-layout.js?v=40"></script>
+  <script src="app.js?v=40"></script>
 </body>
 </html>

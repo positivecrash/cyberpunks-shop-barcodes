@@ -1,21 +1,20 @@
-/* A4 sticker sheet generator — device (compliance) + box (barcode) */
+/* Single-label PDF for ribbon printers — device (compliance) + box (barcode) */
 
 const CSV_URL = "../import/product-list.csv";
 const ICONS_DIR = "../import/icons/";
 const MARKS_DIR = "../import/marks/";
 /** CSV "Enjoy" → icon file "Cute" */
 const FACE_ICON_ALIAS = { Enjoy: "Cute" };
-const PREVIEW_SCALE = 1.5;
 /** Print raster: ~10 px/pt ≈ 720 dpi */
 const LABEL_PRINT_SCALE = 10;
 const EXPORT_DB = "barcode-labels";
 const EXPORT_STORE = "handles";
 const EXPORT_KEY = "exportDir";
 const ALL_VALUE = "__all__";
-const A4 = { w: 595.28, h: 841.89 };
-
 /** mm → PDF points */
 const MM = 72 / 25.4;
+/** Preview zoom for a single sticker */
+const LABEL_PREVIEW_SCALE = 8;
 
 /**
  * Physical sticker presets from print shop:
@@ -54,9 +53,11 @@ const els = {
   color: document.getElementById("color"),
   face: document.getElementById("face"),
   faceField: document.getElementById("face-field"),
-  removeFrames: document.getElementById("remove-frames"),
   generate: document.getElementById("generate"),
   pickExport: document.getElementById("pick-export"),
+  uploadCsv: document.getElementById("upload-csv"),
+  downloadCsv: document.getElementById("download-csv"),
+  csvFile: document.getElementById("csv-file"),
   status: document.getElementById("status"),
   sheetMeta: document.getElementById("sheet-meta"),
   preview: document.getElementById("preview"),
@@ -71,6 +72,8 @@ let layout = null;
 let sheet = null;
 /** @type {Product[]} */
 let products = [];
+/** Raw CSV currently loaded (for download). */
+let currentCsvText = "";
 /** @type {Product | null} */
 let selected = null;
 /** @type {Map<string, HTMLImageElement | null>} */
@@ -91,6 +94,7 @@ let exportDir = null;
  *   sku: string,
  *   gtin: string,
  *   device: string,
+ *   tagline: string,
  *   color: string,
  *   face: string | null,
  *   hasFace: boolean,
@@ -166,6 +170,9 @@ function normalizeProduct(row) {
   const face = urbanEmotion || parts[3] || null;
   const hasFace = Boolean(face);
 
+  // Product Description: Device — Tagline — Color — Face
+  const tagline = parts[1] && parts[1] !== urbanColor && parts[1] !== face ? parts[1] : "";
+
   return {
     description,
     brand: row["Brand Name"] || "",
@@ -174,6 +181,7 @@ function normalizeProduct(row) {
     sku: row["Internal SKU"] || "",
     gtin: (row["GTIN"] || "").replace(/\D/g, ""),
     device,
+    tagline,
     color: urbanColor || insightColor || wphColor || parts[2] || "",
     face,
     hasFace,
@@ -189,58 +197,18 @@ function uniqueSorted(values) {
 /** @type {Product[]} */
 let selectedBatch = [];
 
-function removeFramesEnabled() {
-  return Boolean(els.removeFrames?.checked);
-}
-
-/**
- * Pack labels of fixed mm size onto A4.
- * @param {{ wMm: number, hMm: number, rMm: number }} preset
- */
-function buildSheetForPreset(preset) {
+/** One label page sized to the selected stock (ribbon printer). */
+function rebuildSheet() {
+  const preset = activeLabelType();
   const w = preset.wMm * MM;
   const h = preset.hMm * MM;
   const r = preset.rMm * MM;
-  const marginX = 8 * MM;
-  const marginY = 8 * MM;
-  const gapX = 2.5 * MM;
-  const gapY = 2.5 * MM;
-
-  const cols = Math.max(
-    1,
-    Math.floor((A4.w - 2 * marginX + gapX) / (w + gapX))
-  );
-  const rows = Math.max(
-    1,
-    Math.floor((A4.h - 2 * marginY + gapY) / (h + gapY))
-  );
-
-  const gridW = cols * w + (cols - 1) * gapX;
-  const gridH = rows * h + (rows - 1) * gapY;
-  const originX = (A4.w - gridW) / 2;
-  const originYTop = A4.h - (A4.h - gridH) / 2;
-
-  const cells = [];
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < cols; col++) {
-      const x = originX + col * (w + gapX);
-      const yTop = originYTop - row * (h + gapY);
-      cells.push({
-        x,
-        yTop,
-        yBottom: yTop - h,
-        w,
-        h,
-        r,
-      });
-    }
-  }
-
-  return { page: { ...A4 }, cells, cols, rows };
-}
-
-function rebuildSheet() {
-  sheet = buildSheetForPreset(activeLabelType());
+  sheet = {
+    page: { w, h },
+    cells: [{ x: 0, yTop: h, yBottom: 0, w, h, r }],
+    cols: 1,
+    rows: 1,
+  };
 }
 
 function fillSelect(select, values, preferred, { includeAll = false } = {}) {
@@ -330,19 +298,18 @@ function refreshFilters({ preserve = true } = {}) {
   if (!selected) {
     setStatus("No product matches the current filters.");
     els.sheetMeta.textContent = "";
-    els.generate.textContent = "Generate A4 PDF";
+    els.generate.textContent = "Generate label";
     els.preview.classList.add("empty");
     els.preview.textContent = "Select a product";
     return;
   }
 
-  const n = sheet.cells.length;
   const multi = selectedBatch.length > 1;
   els.generate.textContent = multi
-    ? `Generate ${selectedBatch.length} PDFs (zip)`
-    : "Generate A4 PDF";
+    ? `Generate ${selectedBatch.length} labels`
+    : "Generate label";
   els.sheetMeta.textContent =
-    `· ${type.id} ${type.wMm}×${type.hMm} mm · ${sheet.cols}×${sheet.rows} = ${n}` +
+    `· ${type.id} · ${type.wMm}×${type.hMm} mm · ${type.material}` +
     (multi ? ` · preview: 1 of ${selectedBatch.length}` : "");
 
   const colorLabel =
@@ -410,13 +377,49 @@ async function loadIconForProduct(product) {
   }
 }
 
+/** Crop mark PNG to opaque ink (drop transparent / near-white padding). */
+function trimMarkToInk(img) {
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const src = document.createElement("canvas");
+  src.width = w;
+  src.height = h;
+  const sctx = src.getContext("2d", { willReadFrequently: true });
+  sctx.drawImage(img, 0, 0);
+  const { data } = sctx.getImageData(0, 0, w, h);
+  let minX = w;
+  let minY = h;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let px = 0; px < w; px++) {
+      const i = (y * w + px) * 4;
+      if (data[i + 3] < 12) continue;
+      if (data[i] > 245 && data[i + 1] > 245 && data[i + 2] > 245) continue;
+      if (px < minX) minX = px;
+      if (y < minY) minY = y;
+      if (px > maxX) maxX = px;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) return img;
+  const tw = maxX - minX + 1;
+  const th = maxY - minY + 1;
+  const out = document.createElement("canvas");
+  out.width = tw;
+  out.height = th;
+  out.getContext("2d").drawImage(src, minX, minY, tw, th, 0, 0, tw, th);
+  return out;
+}
+
 async function loadMark(name) {
   const url = `${MARKS_DIR}${name}.png`;
   if (markCache.has(url)) return markCache.get(url);
   try {
     const img = await loadImage(url);
-    markCache.set(url, img);
-    return img;
+    const trimmed = trimMarkToInk(img);
+    markCache.set(url, trimmed);
+    return trimmed;
   } catch (err) {
     console.warn(err);
     markCache.set(url, null);
@@ -583,7 +586,76 @@ function boxSlotsInCell(cell) {
   };
 }
 
-/** Box sticker: icon beside description (same vertical band), barcode on the right. */
+/** Labeled meta rows for Box: Color / Face / Model. */
+function boxMetaFields(product) {
+  /** @type {Array<{ label: string, value: string }>} */
+  const fields = [];
+  if (product.color) fields.push({ label: "Color:", value: String(product.color) });
+  if (product.face) fields.push({ label: "Face:", value: String(product.face) });
+  if (product.sku) fields.push({ label: "Model:", value: String(product.sku) });
+  return fields;
+}
+
+/** Join wrapText lines back into a single string (preserves -/ breaks). */
+function joinWrappedLines(lines) {
+  return lines.reduce((acc, t) => {
+    if (!acc) return t;
+    if (/[/-]$/.test(acc) || /^[/-]/.test(t)) return acc + t;
+    return `${acc} ${t}`;
+  }, "");
+}
+
+/**
+ * Bold label + normal value.
+ * First value line fits after the label; further lines use full maxW.
+ * (Do not call wrapText with maxLines=1 — it merges overflow back into one fat line.)
+ */
+function layoutLabeledField(ctx, label, value, sizePx, maxW, maxLines = 3) {
+  const labelFont = `700 ${sizePx}px Helvetica, Arial, sans-serif`;
+  const valueFont = `400 ${sizePx}px Helvetica, Arial, sans-serif`;
+  ctx.font = labelFont;
+  const labelW = ctx.measureText(`${label} `).width;
+  ctx.font = valueFont;
+  const text = String(value || "");
+  const firstMax = Math.max(4, maxW - labelW);
+
+  const wrappedForFirst = wrapText(text, ctx, firstMax, Infinity);
+  const first = wrappedForFirst[0] || "";
+  const rest = joinWrappedLines(wrappedForFirst.slice(1));
+  const more = rest
+    ? wrapText(rest, ctx, maxW, Math.max(1, maxLines - 1))
+    : [];
+  const valueLines = (first ? [first, ...more] : more).slice(0, maxLines);
+  if (!valueLines.length) valueLines.push("");
+
+  const wide = valueLines.some((ln, i) => {
+    const avail = i === 0 ? firstMax : maxW;
+    return ctx.measureText(ln).width > avail + 0.5;
+  });
+
+  return { label, labelW, valueLines, lineCount: valueLines.length, wide };
+}
+
+function drawLabeledField(ctx, x, y, field, sizePx, lineH) {
+  const labelFont = `700 ${sizePx}px Helvetica, Arial, sans-serif`;
+  const valueFont = `400 ${sizePx}px Helvetica, Arial, sans-serif`;
+  let ty = y;
+  field.valueLines.forEach((line, i) => {
+    if (i === 0) {
+      ctx.font = labelFont;
+      ctx.fillText(field.label, x, ty);
+      ctx.font = valueFont;
+      ctx.fillText(line, x + field.labelW, ty);
+    } else {
+      ctx.font = valueFont;
+      ctx.fillText(line, x, ty);
+    }
+    ty += lineH;
+  });
+  return ty;
+}
+
+/** Box sticker: bold device title, tagline, then Color/Face/Model rows. */
 function renderBoxLabelBitmap(product, scale, icon) {
   const cell = sheet.cells[0];
   const slots = boxSlotsInCell(cell);
@@ -601,62 +673,109 @@ function renderBoxLabelBitmap(product, scale, icon) {
   const bar = slots.barcode;
   const padL = 1.8 * MM * s;
   const padY = 1.6 * MM * s;
-  // Icon column — large, left of description
-  const iconH = Math.min(h * 0.62, slots.icon.h * s * 1.15, 14 * MM * s);
+  const iconH = Math.min(h * 0.52, slots.icon.h * s * 0.98, 12 * MM * s);
   const iconW = iconH * 0.95;
   const gapIconText = 1.6 * MM * s;
   const textX = padL + iconW + gapIconText;
   const textMaxW = Math.max(12 * s, bar.x * s - 2 * MM * s - textX);
-  let fontPx = Math.max(4.5 * s, slots.fontSize * s);
-  let lineH = Math.max(fontPx * 1.15, slots.lineHeight * s);
-  const modelGap = Math.max(fontPx * 0.45, slots.modelGap * s * 0.7);
+  let fontPx = Math.max(4.8 * s, slots.fontSize * s);
+  let lineH = Math.max(fontPx * 1.18, slots.lineHeight * s);
+  const titleScale = 1.1;
+  const tagScale = 0.72;
+  const metaScale = 0.68;
+  const metaGap = Math.max(fontPx * 0.28, slots.modelGap * s * 0.28);
   const textBottomLimit = h - padY;
+  const titleText = String(product.device || "").trim();
+  const taglineText = String(product.tagline || "").trim();
+  const metaFields = boxMetaFields(product);
 
   drawBarcode(product.gtin, { scale: Math.max(3, scale * 0.7) });
 
   const layoutText = (sizePx, lh) => {
-    ctx.font = `700 ${sizePx}px Helvetica, Arial, sans-serif`;
-    const desc = wrapText(product.description, ctx, textMaxW, 4);
-    const descWide = desc.some((line) => ctx.measureText(line).width > textMaxW + 0.5);
-    const model = wrapText(`Model: ${product.sku}`, ctx, textMaxW, 3);
-    const modelWide = model.some((line) => ctx.measureText(line).width > textMaxW + 0.5);
-    const blockH = desc.length * lh + modelGap + model.length * lh;
-    return { desc, model, blockH, overflowW: descWide || modelWide };
+    const titlePx = sizePx * titleScale;
+    const tagPx = sizePx * tagScale;
+    ctx.font = `900 ${titlePx}px Helvetica, Arial, sans-serif`;
+    const title = wrapText(titleText, ctx, textMaxW, 2);
+    const titleWide = title.some((line) => ctx.measureText(line).width > textMaxW + 0.5);
+
+    ctx.font = `400 ${tagPx}px Helvetica, Arial, sans-serif`;
+    const tagline = taglineText ? wrapText(taglineText, ctx, textMaxW, 2) : [];
+    const tagWide = tagline.some((line) => ctx.measureText(line).width > textMaxW + 0.5);
+
+    const metaPx = sizePx * metaScale;
+    const metaLh = lh * metaScale;
+    const meta = metaFields.map((f) =>
+      layoutLabeledField(ctx, f.label, f.value, metaPx, textMaxW, 3)
+    );
+    const metaWide = meta.some((m) => m.wide);
+
+    const titleH = title.length * lh * titleScale;
+    const tagH = tagline.length ? tagline.length * lh * tagScale : 0;
+    const gap1 = tagline.length || meta.length ? lh * 0.18 : 0;
+    const gap2 = tagline.length && meta.length ? metaGap : 0;
+    const metaH = meta.reduce((sum, m) => sum + m.lineCount * metaLh, 0);
+    const blockH = titleH + gap1 + tagH + gap2 + metaH;
+    return {
+      title,
+      tagline,
+      meta,
+      titleH,
+      tagH,
+      metaH,
+      gap1,
+      gap2,
+      blockH,
+      overflowW: titleWide || tagWide || metaWide,
+    };
   };
 
-  let { desc, model, blockH, overflowW } = layoutText(fontPx, lineH);
-  const minFont = Math.max(3.6 * s, slots.fontSize * s * 0.75);
-  while ((blockH > textBottomLimit - padY || overflowW) && fontPx > minFont) {
+  let laid = layoutText(fontPx, lineH);
+  const minFont = Math.max(3.4 * s, slots.fontSize * s * 0.7);
+  while ((laid.blockH > textBottomLimit - padY || laid.overflowW) && fontPx > minFont) {
     fontPx *= 0.94;
     lineH *= 0.94;
-    ({ desc, model, blockH, overflowW } = layoutText(fontPx, lineH));
+    laid = layoutText(fontPx, lineH);
   }
 
+  const { title, tagline, meta, titleH, tagH, metaH, gap1, gap2, blockH } = laid;
   const textTop = Math.max(padY, (h - blockH) / 2);
-  const descH = desc.length * lineH;
+  const headH = titleH + gap1 + tagH;
 
-  // Icon vertically aligned with the description lines
   if (icon) {
     const fit = Math.min(iconW / icon.width, iconH / icon.height);
     const dw = icon.width * fit;
     const dh = icon.height * fit;
     const ix = padL + (iconW - dw) / 2;
-    const iy = textTop + Math.max(0, (descH - dh) / 2);
+    const iy = textTop + Math.max(0, (headH - dh) / 2);
     ctx.drawImage(icon, ix, iy, dw, dh);
   }
 
   ctx.fillStyle = "#000";
   ctx.textBaseline = "top";
-  ctx.font = `700 ${fontPx}px Helvetica, Arial, sans-serif`;
   let ty = textTop;
-  for (const line of desc) {
+
+  const titlePx = fontPx * titleScale;
+  ctx.font = `900 ${titlePx}px Helvetica, Arial, sans-serif`;
+  for (const line of title) {
     ctx.fillText(line, textX, ty);
-    ty += lineH;
+    ctx.lineWidth = Math.max(0.5, titlePx * 0.04);
+    ctx.strokeText(line, textX, ty);
+    ty += lineH * titleScale;
   }
-  ty = textTop + descH + modelGap;
-  for (const line of model) {
+
+  ty += gap1;
+  const tagPx = fontPx * tagScale;
+  ctx.font = `400 ${tagPx}px Helvetica, Arial, sans-serif`;
+  for (const line of tagline) {
     ctx.fillText(line, textX, ty);
-    ty += lineH;
+    ty += lineH * tagScale;
+  }
+
+  ty += gap2;
+  const metaPx = fontPx * metaScale;
+  const metaLh = lineH * metaScale;
+  for (const row of meta) {
+    ty = drawLabeledField(ctx, textX, ty, row, metaPx, metaLh);
   }
 
   const bx = bar.x * s;
@@ -743,7 +862,6 @@ async function renderDeviceLabelBitmap(product, scale) {
     Math.max(textRight + gap, w * 0.62)
   );
   const markAreaW = w - padX - markAreaX;
-  const markAreaY = padY;
   // Keep marks above the "Contains FCC ID" line
   const blockH = blockHeight(fontPx, lineH);
   const textTop = padY + Math.max(0, (h - padY * 2 - blockH) / 2);
@@ -751,7 +869,14 @@ async function renderDeviceLabelBitmap(product, scale) {
   for (let i = 0; i < lines.length - 1; i++) {
     fccTop += lines[i].title ? lineH * titleScale : lineH;
   }
-  const markAreaH = Math.max(h * 0.42, fccTop - padY - 0.6 * MM * s);
+  // Marks grid height: sit in the band above FCC ID, centered on the text block
+  const marksBottom = Math.max(padY + h * 0.42, fccTop - 0.4 * MM * s);
+  const markAreaH = Math.min(marksBottom - padY, h * 0.55, blockH * 0.92);
+  let markAreaY = textTop + blockH / 2 - markAreaH / 2;
+  if (markAreaY < padY) markAreaY = padY;
+  if (markAreaY + markAreaH > marksBottom) {
+    markAreaY = Math.max(padY, marksBottom - markAreaH);
+  }
 
   ctx.fillStyle = "#000";
   ctx.textBaseline = "top";
@@ -770,8 +895,11 @@ async function renderDeviceLabelBitmap(product, scale) {
 
   const cellW = markAreaW / 2;
   const cellH = markAreaH / 2;
+  // Shared vertical (column) and horizontal (row) centerlines
+  const colCenterX = [markAreaX + cellW * 0.5, markAreaX + cellW * 1.5];
+  const rowCenterY = [markAreaY + cellH * 0.5, markAreaY + cellH * 1.5];
 
-  // 2×2 as on physical sample: CE | RoHS / FCC | WEEE
+  // 2×2: CE | RoHS / FCC | WEEE — trimmed assets, same cell centering
   const [ce, rohs, fcc, weee] = await Promise.all([
     loadMark("ce"),
     loadMark("rohs"),
@@ -787,17 +915,23 @@ async function renderDeviceLabelBitmap(product, scale) {
     for (let col = 0; col < 2; col++) {
       const img = marks[row][col];
       if (!img) continue;
-      const cx = markAreaX + col * cellW;
-      const cy = markAreaY + row * cellH;
-      // RoHS is wide — draw larger (can spill slightly); CE/FCC smaller
+      const iw = img.width;
+      const ih = img.height;
       const isRohs = row === 0 && col === 1;
-      const isCeOrFcc = (row === 0 && col === 0) || (row === 1 && col === 0);
-      const fitX = isRohs ? 1.35 : isCeOrFcc ? 0.58 : 0.76;
-      const fitY = isRohs ? 1.2 : isCeOrFcc ? 0.55 : 0.7;
-      const markFit = Math.min((cellW * fitX) / img.width, (cellH * fitY) / img.height);
-      const dw = img.width * markFit;
-      const dh = img.height * markFit;
-      ctx.drawImage(img, cx + (cellW - dw) / 2, cy + (cellH - dh) / 2, dw, dh);
+      const isCeOrFcc = col === 0;
+      // Uniform cell fit; RoHS slightly larger, CE/FCC slightly smaller
+      const boxW = cellW * (isRohs ? 0.92 : isCeOrFcc ? 0.72 : 0.7);
+      const boxH = cellH * (isRohs ? 0.78 : 0.72);
+      const markFit = Math.min(boxW / iw, boxH / ih);
+      const dw = iw * markFit;
+      const dh = ih * markFit;
+      ctx.drawImage(
+        img,
+        colCenterX[col] - dw / 2,
+        rowCenterY[row] - dh / 2,
+        dw,
+        dh
+      );
     }
   }
 
@@ -811,59 +945,41 @@ async function renderLabelBitmap(product, scale, icon) {
   return renderBoxLabelBitmap(product, scale, icon);
 }
 
-/** Checkbox "Remove cut guides" → when unchecked, guides are shown. */
-function showCutGuides() {
-  return !removeFramesEnabled();
-}
-
-function drawCutGuide(ctx, x, y, w, h, r, scale) {
-  const rr = Math.max(0, (r || 0) * scale);
-  ctx.strokeStyle = "#b0b0b0";
-  ctx.lineWidth = Math.max(0.7, 0.45 * scale);
-  ctx.beginPath();
-  if (typeof ctx.roundRect === "function") {
-    ctx.roundRect(x, y, w, h, rr);
-  } else {
-    ctx.rect(x, y, w, h);
-  }
-  ctx.stroke();
-}
-
-/** Shared A4 sheet for preview + PDF (same guide logic). */
-async function composeSheetCanvas(product, scale) {
-  const guides = showCutGuides();
-  const bg = document.createElement("canvas");
-  bg.width = Math.round(sheet.page.w * scale);
-  bg.height = Math.round(sheet.page.h * scale);
-  const ctx = bg.getContext("2d");
-  ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, bg.width, bg.height);
-
+/** One sticker canvas at the given scale (shared by preview + PDF). */
+async function composeLabelCanvas(product, scale) {
   const icon = await loadIconForProduct(product);
-  const labelBmp = await renderLabelBitmap(product, scale, icon);
-  const type = activeLabelType();
-
-  for (const cell of sheet.cells) {
-    const x = cell.x * scale;
-    const y = (sheet.page.h - cell.yTop) * scale;
-    const w = cell.w * scale;
-    const h = cell.h * scale;
-    ctx.drawImage(labelBmp, x, y, w, h);
-    if (guides) {
-      drawCutGuide(ctx, x, y, w, h, type.rMm * MM, scale);
-    }
-  }
-  return bg;
+  return renderLabelBitmap(product, scale, icon);
 }
 
 async function renderPreview(product) {
-  const canvas = await composeSheetCanvas(product, PREVIEW_SCALE);
-  sheetDataUrl = canvas.toDataURL("image/png");
+  const type = activeLabelType();
+  const canvas = await composeLabelCanvas(product, LABEL_PREVIEW_SCALE);
+  // Clip to R2 so preview matches physical sticker corners
+  const out = document.createElement("canvas");
+  out.width = canvas.width;
+  out.height = canvas.height;
+  const ctx = out.getContext("2d");
+  const rr = type.rMm * MM * LABEL_PREVIEW_SCALE;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(0, 0, out.width, out.height, rr);
+  } else {
+    ctx.rect(0, 0, out.width, out.height);
+  }
+  ctx.clip();
+  ctx.drawImage(canvas, 0, 0);
+  // Soft outline so rounded edge is visible on dark UI
+  ctx.strokeStyle = "rgba(0,0,0,0.28)";
+  ctx.lineWidth = Math.max(1, LABEL_PREVIEW_SCALE * 0.35);
+  ctx.stroke();
+
+  sheetDataUrl = out.toDataURL("image/png");
   els.preview.classList.remove("empty");
   els.preview.innerHTML = "";
   const img = document.createElement("img");
+  img.className = "label-preview";
   img.src = sheetDataUrl;
-  img.alt = `A4 preview — ${product.sku}`;
+  img.alt = `Label preview — ${product.sku}`;
   els.preview.appendChild(img);
 }
 
@@ -984,15 +1100,17 @@ async function savePdfBlob(filename, blob) {
   return { mode: "download" };
 }
 
-/** Build one A4 PDF (Uint8Array) for a product — same canvas as preview. */
+/** Build one single-label PDF (page = sticker size in points). */
 async function buildPdfBytes(product) {
   const { PDFDocument } = PDFLib;
+  const type = activeLabelType();
+  const pageW = type.wMm * MM;
+  const pageH = type.hMm * MM;
   const pdfDoc = await PDFDocument.create();
-  const page = pdfDoc.addPage([sheet.page.w, sheet.page.h]);
+  const page = pdfDoc.addPage([pageW, pageH]);
 
-  // Same compose path as preview (incl. rounded cut guides). Scale 8 ≈ 576 dpi.
-  const sheetCanvas = await composeSheetCanvas(product, Math.max(6, LABEL_PRINT_SCALE * 0.8));
-  const dataUrl = sheetCanvas.toDataURL("image/png");
+  const labelCanvas = await composeLabelCanvas(product, LABEL_PRINT_SCALE);
+  const dataUrl = labelCanvas.toDataURL("image/png");
   const raw = atob(dataUrl.split(",")[1]);
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
@@ -1001,8 +1119,8 @@ async function buildPdfBytes(product) {
   page.drawImage(pngImage, {
     x: 0,
     y: 0,
-    width: sheet.page.w,
-    height: sheet.page.h,
+    width: pageW,
+    height: pageH,
   });
 
   return pdfDoc.save();
@@ -1035,8 +1153,8 @@ async function generatePdf() {
 
   setStatus(
     asZip
-      ? `Generating ${batch.length} PDFs → zip…`
-      : "Generating A4 PDF…"
+      ? `Generating ${batch.length} label PDFs → zip…`
+      : "Generating label PDF…"
   );
 
   try {
@@ -1101,6 +1219,45 @@ async function generatePdf() {
   }
 }
 
+function applyCsvText(csvText, sourceLabel = "CSV") {
+  const next = parseCsv(csvText).map(normalizeProduct);
+  if (!next.length) {
+    throw new Error(`${sourceLabel} has no product rows.`);
+  }
+  const missing = next.filter((p) => !p.device || !p.sku);
+  if (missing.length === next.length) {
+    throw new Error(
+      `${sourceLabel}: need Product Description and Internal SKU columns.`
+    );
+  }
+  currentCsvText = csvText;
+  products = next;
+  rebuildSheet();
+  refreshFilters({ preserve: false });
+  setStatus(`Loaded ${products.length} products from ${sourceLabel}`);
+}
+
+async function onUploadCsvFile(file) {
+  if (!file) return;
+  const text = await file.text();
+  applyCsvText(text, file.name || "uploaded CSV");
+}
+
+function downloadCurrentCsv(ev) {
+  ev?.preventDefault();
+  if (!currentCsvText) {
+    setStatus("No product list loaded.", true);
+    return;
+  }
+  const blob = new Blob([currentCsvText], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "product-list.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 async function init() {
   try {
     setStatus("Loading…");
@@ -1120,6 +1277,7 @@ async function init() {
 
     layout = tpl;
     window.__layout = tpl;
+    currentCsvText = csvText;
     products = parseCsv(csvText).map(normalizeProduct);
     rebuildSheet();
 
@@ -1132,15 +1290,17 @@ async function init() {
     els.device.addEventListener("change", () => refreshFilters());
     els.color.addEventListener("change", () => refreshFilters());
     els.face.addEventListener("change", () => refreshFilters());
-    els.removeFrames?.addEventListener("change", () => {
-      if (selected) {
-        renderPreview(selected).catch((err) => {
-          console.error(err);
-          setStatus(err.message || String(err), true);
-        });
-      }
-    });
     els.generate.addEventListener("click", () => generatePdf());
+    els.downloadCsv?.addEventListener("click", downloadCurrentCsv);
+    els.uploadCsv?.addEventListener("click", () => els.csvFile?.click());
+    els.csvFile?.addEventListener("change", () => {
+      const file = els.csvFile.files?.[0];
+      onUploadCsvFile(file).catch((err) => {
+        console.error(err);
+        setStatus(err.message || String(err), true);
+      });
+      els.csvFile.value = "";
+    });
     if (canPickExportFolder) {
       els.pickExport?.addEventListener("click", () => {
         pickExportFolder().catch((err) => {
