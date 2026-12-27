@@ -42,7 +42,7 @@ const LABEL_TYPES = {
 /** Shared compliance copy (Altruist / ESP32-C6 line) */
 const DEVICE_COMPLIANCE = {
   input: "5V DC 1A",
-  company: "Pinout LTD",
+  company: "Pinout Limited",
   origin: "Made in Cyprus",
   fccId: "2AC7Z-ESPC6WROOM1",
 };
