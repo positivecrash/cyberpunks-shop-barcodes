@@ -42,7 +42,7 @@ const LABEL_TYPES = {
 /** Shared compliance copy (Altruist / ESP32-C6 line) */
 const DEVICE_COMPLIANCE = {
   input: "5V DC 1A",
-  company: "Pinout LTD",
+  company: "Pinout Limited",
   origin: "Made in Cyprus",
   fccId: "2AC7Z-ESPC6WROOM1",
 };
@@ -899,35 +899,36 @@ async function renderDeviceLabelBitmap(product, scale) {
   const colCenterX = [markAreaX + cellW * 0.5, markAreaX + cellW * 1.5];
   const rowCenterY = [markAreaY + cellH * 0.5, markAreaY + cellH * 1.5];
 
-  // 2×2: CE | RoHS / FCC | WEEE — trimmed assets, same cell centering
-  const [ce, rohs, fcc, weee] = await Promise.all([
+  // CE | RoHS / WEEE. No FCC logo until there is an SDoC; the FCC ID line stays.
+  const [ce, rohs, weee] = await Promise.all([
     loadMark("ce"),
     loadMark("rohs"),
-    loadMark("fcc"),
     loadMark("weee"),
   ]);
   const marks = [
     [ce, rohs],
-    [fcc, weee],
+    [weee],
   ];
 
-  for (let row = 0; row < 2; row++) {
-    for (let col = 0; col < 2; col++) {
+  for (let row = 0; row < marks.length; row++) {
+    for (let col = 0; col < marks[row].length; col++) {
       const img = marks[row][col];
       if (!img) continue;
+      const centerX =
+        marks[row].length === 1 ? markAreaX + markAreaW / 2 : colCenterX[col];
       const iw = img.width;
       const ih = img.height;
       const isRohs = row === 0 && col === 1;
-      const isCeOrFcc = col === 0;
-      // Uniform cell fit; RoHS slightly larger, CE/FCC slightly smaller
-      const boxW = cellW * (isRohs ? 0.92 : isCeOrFcc ? 0.72 : 0.7);
+      const isCe = row === 0 && col === 0;
+      // Uniform cell fit; RoHS slightly larger, CE slightly smaller
+      const boxW = cellW * (isRohs ? 0.92 : isCe ? 0.72 : 0.7);
       const boxH = cellH * (isRohs ? 0.78 : 0.72);
       const markFit = Math.min(boxW / iw, boxH / ih);
       const dw = iw * markFit;
       const dh = ih * markFit;
       ctx.drawImage(
         img,
-        colCenterX[col] - dw / 2,
+        centerX - dw / 2,
         rowCenterY[row] - dh / 2,
         dw,
         dh

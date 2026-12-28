@@ -8,7 +8,7 @@ Generate **single-label PDFs** (ribbon / tape printers) for Altruist products fr
 
 | Type | Stock | Size | Layout |
 |------|--------|------|--------|
-| **Device** | 3M 7818 Silver | 45.8×21.2 mm · R2 | Compliance (model, S/N, CE/FCC/RoHS/WEEE) |
+| **Device** | 3M 7818 Silver | 45.8×21.2 mm · R2 | Compliance (model, S/N, FCC ID line, CE/RoHS/WEEE marks) |
 | **Box** | 3M 7815 White | 50×30 mm · R2 | Icon + description + vertical EAN-13 |
 
 Each PDF page is exactly one sticker at the physical size above (not A4).
